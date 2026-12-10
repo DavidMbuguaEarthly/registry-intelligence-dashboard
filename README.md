@@ -1,70 +1,46 @@
-# Getting Started with Create React App
+# Registry Intelligence Dashboard
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+Buyer-intelligence view of carbon credit retirements across **Verra**, **Climate Action Reserve (CAR)** and **Plan Vivo**. It ranks the organisations retiring credits as a sales lead list.
 
-## Available Scripts
+Live: https://registry-intelligence-dashboard.vercel.app/ (Vercel deploys on every push to `main`).
 
-In the project directory, you can run:
+## Where the data comes from
 
-### `npm start`
+| Registry | Source | File |
+|---|---|---|
+| Verra | Berkeley Carbon Trading Project, VROD **registry files** (`Verra VCS Retirements` sheet). Retirements since 2023-01-01, only rows with a beneficiary or details (the ones we can attribute to a buyer) | `public/data/verra_retirements.json` (compact: rows + project lookup) |
+| CAR | Same VROD registry file (`CAR Retirements` sheet), full history | `public/data/climate_action_reserve_retirements.json` |
+| Plan Vivo | Scraped from the S&P Global / Markit public retirement report | `public/data/plan_vivo_retirements.json` |
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+Each file has a `metadata` block (source, date range, record count). The header shows it, so you can always see how fresh the data is.
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+The data is in `public/data/` and the app fetches each registry's file only when you click its tab, so it's not bundled into the JavaScript.
 
-### `npm test`
+## Refreshing the data
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+Berkeley publishes a new VROD roughly every two months: https://gspp.berkeley.edu/berkeley-carbon-trading-project/offsets-database
 
-### `npm run build`
+```bash
+pip install openpyxl requests beautifulsoup4
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+# 1. Verra + CAR: download "Raw registry files, vYYYY-MM" from the page above, then
+python scripts/vrod_extract.py ~/Downloads/VROD-registry-files--YYYY-MM.xlsx /tmp/vrod
+python scripts/compact_verra.py /tmp/vrod/verra_retirements.json public/data/verra_retirements.json
+cp /tmp/vrod/climate_action_reserve_retirements.json public/data/
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+# 2. Plan Vivo (~350 pages, a few minutes)
+python scripts/scrape_planvivo.py
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+# 3. Ship it
+git add public/data && git commit -m "Refresh registry data" && git push
+```
 
-### `npm run eject`
+`vrod_extract.py --since YYYY-MM-DD` changes how far back Verra goes (default 2023-01-01).
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+## Local development
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+```bash
+npm install
+npm start      # http://localhost:3000
+npm run build
+```

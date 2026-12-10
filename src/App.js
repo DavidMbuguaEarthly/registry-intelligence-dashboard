@@ -6,9 +6,32 @@ import {
 
 } from "lucide-react";
 
-import verraData from "./data/verra_retirements.json";
-import carData from "./data/climate_action_reserve_retirements.json";
-import planVivoData from "./data/plan_vivo_retirements.json";
+// Registry data lives in public/data and is fetched per registry on demand
+// (keeps the JS bundle small). Refresh it with the scripts in /scripts.
+const DATA_FILES = {
+  verra: "verra_retirements.json",
+  car: "climate_action_reserve_retirements.json",
+  planvivo: "plan_vivo_retirements.json",
+};
+const REGISTRY_LABELS = { verra: "Verra", car: "Climate Action Reserve", planvivo: "Plan Vivo" };
+
+// Verra ships in a compact form (rows as arrays + project lookup); expand it
+// back into the record shape the helpers below expect.
+const decodeDataset = (json) => {
+  if (Array.isArray(json)) return { metadata: {}, retirements: json };
+  if (json.rows && json.fields) {
+    const pf = json.project_fields || [];
+    const retirements = json.rows.map(row => {
+      const r = {};
+      json.fields.forEach((f, i) => { r[f] = row[i]; });
+      const proj = json.projects?.[r.project_id] || [];
+      pf.forEach((f, i) => { r[f] = proj[i]; });
+      return r;
+    });
+    return { metadata: json.metadata || {}, retirements };
+  }
+  return { metadata: json.metadata || {}, retirements: json.retirements || [] };
+};
 
 /**
  * V7.4 – WITH CSV EXPORT
@@ -34,9 +57,10 @@ const DATE_RANGES = [
   { value: "all", label: "All Time" },
   { value: "12m", label: "Last 12 Months" },
   { value: "24m", label: "Last 24 Months" },
-  { value: "2025", label: "2025" },
-  { value: "2024", label: "2024" },
-  { value: "2023", label: "2023" },
+  ...Array.from({ length: CURRENT_YEAR - 2022 }, (_, i) => {
+    const y = String(CURRENT_YEAR - i);
+    return { value: y, label: y };
+  }),
 ];
 
 // Noise filter - removes junk entries
@@ -204,7 +228,7 @@ const getBuyerIdentity = (r, registry) => {
 // Get volume (handles both registries)
 const getVolume = (r, registry) => {
   if (registry === "verra") {
-    return normalizeVolume(r.quantity_issued || r["Quantity Issued"]);
+    return normalizeVolume(r.quantity ?? r.quantity_issued ?? r["Quantity Issued"]);
   } else if (registry === "planvivo") {
     return normalizeVolume(r.retirement_quantity);
   }
@@ -270,28 +294,40 @@ const RegistryDashboard = () => {
 
   const PER_PAGE = 10;
 
+  // --- DATA LOADING ---
+  const [datasets, setDatasets] = useState({});
+  const [loadError, setLoadError] = useState(null);
+  useEffect(() => {
+    if (datasets[registry]) return;
+    let cancelled = false;
+    setLoadError(null);
+    fetch(`${process.env.PUBLIC_URL}/data/${DATA_FILES[registry]}`)
+      .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
+      .then(json => { if (!cancelled) setDatasets(d => ({ ...d, [registry]: decodeDataset(json) })); })
+      .catch(err => { if (!cancelled) setLoadError(`Couldn't load ${REGISTRY_LABELS[registry]} data (${err.message})`); });
+    return () => { cancelled = true; };
+  }, [registry, datasets]);
+  const current = datasets[registry];
+  const meta = current?.metadata || {};
+
   // Reset page when filters change
   useEffect(() => setPage(1), [registry, search, viewMode, dateRange]);
 
   // --- DATA PROCESSING ---
   const buyers = useMemo(() => {
     const raw = (() => {
-      const data = registry === "verra"
-        ? verraData
-        : registry === "planvivo"
-          ? (planVivoData.retirements || planVivoData || [])
-          : (carData.retirements || carData || []);
-
+      const data = current?.retirements || [];
       if (registry !== "planvivo") return data;
 
-      return data.filter((r, idx, arr) =>
-        arr.findIndex(x =>
-          x.retirement_date === r.retirement_date &&
-          x.account === r.account &&
-          x.retirement_quantity === r.retirement_quantity &&
-          x.project === r.project
-        ) === idx
-      );
+      // Plan Vivo: drop duplicate rows (serial number when we have it)
+      const seen = new Set();
+      return data.filter(r => {
+        const key = r.serial_number ||
+          [r.retirement_date, r.account, r.retirement_quantity, r.project].join("|");
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
     })();
 
     const map = {};
@@ -356,7 +392,7 @@ const RegistryDashboard = () => {
         isTier1
       };
     });
-  }, [registry, dateRange]);
+  }, [registry, dateRange, current]);
 
   // --- FILTER & SORT ---
   const filtered = useMemo(() => {
@@ -461,6 +497,13 @@ const RegistryDashboard = () => {
             <div>
               <h1 style={{ margin: 0, fontSize: "1.75rem", fontWeight: 800 }}>Buyer Intelligence</h1>
               <p style={{ margin: 0, color: "#64748b", fontSize: "0.875rem" }}>Sales-Ready Lead List</p>
+              <p style={{ margin: "4px 0 0", color: loadError ? "#dc2626" : "#94a3b8", fontSize: "0.75rem" }}>
+                {loadError
+                  ? loadError
+                  : !current
+                    ? `Loading ${REGISTRY_LABELS[registry]} data…`
+                    : `${REGISTRY_LABELS[registry]} retirements ${meta.earliest_retirement ? `${formatFullDate(meta.earliest_retirement)} – ` : "through "}${formatFullDate(meta.latest_retirement)}${meta.data_source ? ` · ${meta.data_source}` : ""}`}
+              </p>
             </div>
           </div>
           <div style={styles.headerStats}>
@@ -557,7 +600,7 @@ const RegistryDashboard = () => {
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={6} style={{ padding: "3rem", textAlign: "center", color: "#64748b" }}>
-                    No buyers found for the selected filters.
+                    {current ? "No buyers found for the selected filters." : "Loading…"}
                   </td>
                 </tr>
               ) : (
